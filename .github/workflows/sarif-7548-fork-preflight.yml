@@ -1,7 +1,7 @@
-name: Kubescape 7548 fork preflight
+name: Kubescape 7548 CodeQL results validation
 on:
   push:
-    branches: [preflight/kubescape-7548]
+    branches: [preflight/kubescape-7548-codeql]
   workflow_dispatch: {}
 permissions:
   contents: read
@@ -10,232 +10,6 @@ env:
   BASE: 14b9a4a842d613dc58a2731a2f41d1402ba8bf99
   KUBESCAPE_SKIP_UPDATE_CHECK: "true"
 jobs:
-  linux-tests:
-    name: Linux race tests and MCP checks
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    env:
-      GITHUB_TOKEN: ${{ github.token }}
-    steps:
-      - name: Check out and verify the exact candidate
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ env.CANDIDATE }}
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Verify source and current base
-        shell: bash
-        run: |
-          set -euo pipefail
-          actual=$(git rev-parse HEAD)
-          parent=$(git rev-parse HEAD^)
-          upstream=$(git ls-remote https://github.com/kubescape/kubescape.git refs/heads/master | cut -f1)
-          echo "candidate=$actual base=$parent upstream=$upstream workflow=$GITHUB_SHA"
-          test "$actual" = "$CANDIDATE"
-          test "$parent" = "$BASE"
-          test "$upstream" = "$BASE"
-          test "$(git merge-tree --write-tree "$BASE" "$CANDIDATE")" = "$(git rev-parse HEAD^{tree})"
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-        with:
-          go-version-file: go.mod
-          cache: false
-      - name: Record runtime
-        run: |
-          go version
-          go env GOOS GOARCH CGO_ENABLED
-      - name: Test core pkg
-        run: go test -race -v ./...
-
-      - name: Test cautils pkg with race detector
-        env:
-          CGO_ENABLED: 1
-        run: go test -v -race ./core/cautils/...
-
-      - name: Check MCP structured errors
-        run: bash .github/scripts/check_mcp_errors.sh
-
-  linux-build:
-    name: Linux snapshot build and smoke tests
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    env:
-      GITHUB_TOKEN: ${{ github.token }}
-    steps:
-      - name: Check out and verify the exact candidate
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ env.CANDIDATE }}
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Verify source and current base
-        shell: bash
-        run: |
-          set -euo pipefail
-          actual=$(git rev-parse HEAD)
-          parent=$(git rev-parse HEAD^)
-          upstream=$(git ls-remote https://github.com/kubescape/kubescape.git refs/heads/master | cut -f1)
-          echo "candidate=$actual base=$parent upstream=$upstream workflow=$GITHUB_SHA"
-          test "$actual" = "$CANDIDATE"
-          test "$parent" = "$BASE"
-          test "$upstream" = "$BASE"
-          test "$(git merge-tree --write-tree "$BASE" "$CANDIDATE")" = "$(git rev-parse HEAD^{tree})"
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-        with:
-          go-version-file: go.mod
-          cache: false
-      - name: Record runtime
-        run: |
-          go version
-          go env GOOS GOARCH CGO_ENABLED
-      - uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
-        name: Setup Syft
-
-      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
-        name: Build
-        with:
-          distribution: goreleaser
-          version: latest
-          args: build --clean --snapshot --single-target
-        env:
-          RELEASE: ""
-          CLIENT: test
-          CGO_ENABLED: "0"
-
-      - name: Smoke Testing
-        env:
-          RELEASE: ""
-          KUBESCAPE_SKIP_UPDATE_CHECK: "true"
-        run: python3 smoke_testing/init.py ${PWD}/dist/cli_linux_amd64_v1/kubescape
-
-  lint:
-    name: Go lint on changed lines
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    steps:
-      - name: Check out and verify the exact candidate
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ env.CANDIDATE }}
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Verify source and current base
-        shell: bash
-        run: |
-          set -euo pipefail
-          actual=$(git rev-parse HEAD)
-          parent=$(git rev-parse HEAD^)
-          upstream=$(git ls-remote https://github.com/kubescape/kubescape.git refs/heads/master | cut -f1)
-          echo "candidate=$actual base=$parent upstream=$upstream workflow=$GITHUB_SHA"
-          test "$actual" = "$CANDIDATE"
-          test "$parent" = "$BASE"
-          test "$upstream" = "$BASE"
-          test "$(git merge-tree --write-tree "$BASE" "$CANDIDATE")" = "$(git rev-parse HEAD^{tree})"
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-        with:
-          go-version-file: go.mod
-          cache: false
-      - name: Record runtime
-        run: |
-          go version
-          go env GOOS GOARCH CGO_ENABLED
-      - name: golangci-lint
-        continue-on-error: false
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
-        with:
-          version: v2.15.0
-          args: --timeout 10m --new-from-rev=${{ env.BASE }}
-
-  windows-tests:
-    name: Windows core and PSS tests
-    runs-on: windows-latest
-    timeout-minutes: 40
-    steps:
-      - name: Check out and verify the exact candidate
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ env.CANDIDATE }}
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Verify source and current base
-        shell: bash
-        run: |
-          set -euo pipefail
-          actual=$(git rev-parse HEAD)
-          parent=$(git rev-parse HEAD^)
-          upstream=$(git ls-remote https://github.com/kubescape/kubescape.git refs/heads/master | cut -f1)
-          echo "candidate=$actual base=$parent upstream=$upstream workflow=$GITHUB_SHA"
-          test "$actual" = "$CANDIDATE"
-          test "$parent" = "$BASE"
-          test "$upstream" = "$BASE"
-          test "$(git merge-tree --write-tree "$BASE" "$CANDIDATE")" = "$(git rev-parse HEAD^{tree})"
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-        with:
-          go-version-file: go.mod
-          cache: false
-      - name: Record runtime
-        run: |
-          go version
-          go env GOOS GOARCH CGO_ENABLED
-      - name: Test Windows installer upgrade safety
-        run: go test -v -count=1 -timeout 5m ./internal/ghworkflows -run '^TestInstallScriptWindowsUpgradeSafety$'
-        timeout-minutes: 5
-
-      - name: Test Windows installer PATH update
-        run: go test -v -count=1 -timeout 5m ./internal/ghworkflows -run '^TestInstallScriptWindowsPathUpdate$'
-        timeout-minutes: 6
-
-      - name: Test Windows installer argument validation
-        run: go test -v -count=1 -timeout 5m ./internal/ghworkflows -run '^TestInstallScriptWindowsArgumentValidation$'
-        timeout-minutes: 6
-
-      - name: Test Windows core package suite
-        run: go test -v -count=1 ./core/core
-
-      - name: Test Windows validate-contract output paths
-        run: go test -v -count=1 ./cmd/scan -run '^Test(ValidateContractCommandWritesOutputFile|WindowsValidateContractCommand.*)$'
-
-      - name: Test Windows fleet report paths
-        run: go test -v -count=1 -timeout 4m ./cmd/scan -run '^(TestWindowsReportSpellings|TestExistingFileTarget_DotDotAfterRegularFile|TestResolvePath_Windows(RootedAndDriveRelativePaths|DifferentDriveRelativePaths|RootedSymlinkTargets)|TestFleetScan_(RejectsWindows(Rooted|DifferentDriveAndRootedSymlink)FleetReport(BeforeScanning)?|WindowsRootedFleetReportWithFailedContextWritesNothing))$'
-        timeout-minutes: 5
-
-      - name: Test Windows policy test update
-        run: go test -v -count=1 -timeout 4m ./core/pkg/policytest
-        timeout-minutes: 5
-
-      - name: Test Windows policy getter
-        run: go test -v -count=1 ./core/cautils/getter
-
-      - name: Test Windows MCP workspace migration
-        run: go test -v -count=1 -timeout 4m ./cmd/mcpserver -run '^(TestMCPWorkspaceStartupWarning|TestMCPWorkspaceDriveQualifiedSelection|TestMCPWorkspaceStartupLogs)$'
-        timeout-minutes: 5
-
-      - name: Test Windows path containment
-        run: go test -v -count=1 ./core/pkg/pathcontainment -run '^Test(ResolveContainedPath(_TableDriven|OtherCase|ShortNames|RejectsShortNamesOutsideTheBase|Junctions|RejectsJunctionsOutsideTheBase|BaseBehindAJunction|JunctionLoop|MixedLinkChains|BoundsRepeatedJunctionTargets|ReparsePointClassification|WorkingDirectoryJunction|LongPathJunction)|IsPathContainedJunctions|IsPathContained_DriveRootedPath|ExtendedLengthPath)$'
-
-      - name: Test Windows report path separators
-        run: go test -v -count=1 ./core/pkg/resultshandling/printer/v2 -run '^(Test(SARIF|GitHubActions|GitLabSAST)Printer_RelativePathUsesForwardSlashes|Test(JSON|YAML|FinalizeResults)(Printer)?_SourceRelativePathUsesForwardSlashes|Test(JUnit|CSV)Printer_SourcePathUsesForwardSlashes|TestPrometheusPrinter_PathLabelUsesForwardSlashes|TestPrettyPrinter_ResourceTableSourceUsesForwardSlashes|TestResourceTable_KustomizeRemovedFieldByOverlayOmitsLine|TestReportRelativePath)$'
-
-      - name: Test Windows Terraform module source case, config output color, atomic output DACL, and scan input paths
-        run: go test -v -count=1 ./core/cautils -run '^(TestTerraformModuleCallWithSourceInOtherCase|TestFormatConfigOutputText_WindowsRedirectedStdout_.*|TestWriteFileAtomically_PreservesDACLOnWindows|TestScanInputResolvesWindowsRootedAndDriveRelativePaths)$'
-
-      - name: Test Windows fixhandler locks
-        run: go test -v -count=1 ./core/pkg/fixhandler -run '^TestWindowsLock_'
-
-      - name: Test Windows partitionstore disk errors
-        run: go test -v -count=1 ./core/pkg/resourcehandler/partitionstore -run '^TestIsDiskFull_WindowsErrors$'
-
-      - name: Test Windows file watcher
-        # A hang fails here with every goroutine's stack, not at the job timeout.
-        run: go test -v -count=1 -timeout 5m ./core/pkg/watch -run '^TestFileWatcher'
-
-      - name: Test Windows terminal color and webhook coverage
-        run: go test -v -count=1 ./internal/termcolor ./cmd/webhook
-
-      - name: Test Windows language server
-        run: go test -v -count=1 -timeout 5m ./core/pkg/lsp
-        timeout-minutes: 8
-      - name: Run affected PSS and prediction tests on Windows
-        run: go test -count=1 ./cmd/predict/... ./core/pkg/pss/...
   codeql:
     name: CodeQL Go analysis
     runs-on: ubuntu-latest
@@ -283,40 +57,24 @@ jobs:
         with:
           category: "/language:go"
           upload: never
-      - name: Retain the CodeQL result in this run
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: codeql-go-sarif
-          path: ../results/*.sarif
-          if-no-files-found: error
-  secret-scan:
-    name: Contribution secret scan
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check out and verify the exact candidate
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ env.CANDIDATE }}
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Verify source and current base
+          output: ${{ runner.temp }}/kubescape-codeql-results
+      - name: Verify and summarize the SARIF results
         shell: bash
         run: |
           set -euo pipefail
-          actual=$(git rev-parse HEAD)
-          parent=$(git rev-parse HEAD^)
-          upstream=$(git ls-remote https://github.com/kubescape/kubescape.git refs/heads/master | cut -f1)
-          echo "candidate=$actual base=$parent upstream=$upstream workflow=$GITHUB_SHA"
-          test "$actual" = "$CANDIDATE"
-          test "$parent" = "$BASE"
-          test "$upstream" = "$BASE"
-          test "$(git merge-tree --write-tree "$BASE" "$CANDIDATE")" = "$(git rev-parse HEAD^{tree})"
-      - name: Scan the contribution for secrets
-        shell: bash
-        run: |
-          set -euo pipefail
-          archive="$RUNNER_TEMP/gitleaks.tar.gz"
-          curl -fsSL https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz -o "$archive"
-          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $archive" | sha256sum -c -
-          tar -xzf "$archive" -C "$RUNNER_TEMP" gitleaks
-          "$RUNNER_TEMP/gitleaks" git --redact --log-opts="$BASE..$CANDIDATE" .
+          sarif="$RUNNER_TEMP/kubescape-codeql-results/go.sarif"
+          test -s "$sarif"
+          changed=$(git diff --name-only "$BASE" "$CANDIDATE" | jq -R . | jq -s .)
+          jq -e --argjson changed "$changed" '
+            if (.runs | length) == 0 then error("No CodeQL analysis runs") else
+              [.runs[].results[]?] as $results |
+              {
+                sarif_version: .version,
+                analysis_runs: (.runs | length),
+                total_results: ($results | length),
+                results_in_changed_files: ([
+                  $results[] |
+                  select(any(.locations[]?.physicalLocation.artifactLocation.uri; IN($changed[])))
+                ] | length)
+              }
+            end' "$sarif"
