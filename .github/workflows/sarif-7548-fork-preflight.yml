@@ -1,7 +1,7 @@
-name: Kubescape 7548 CodeQL results validation
+name: Kubescape 7548 Windows baseline comparison
 on:
   push:
-    branches: [preflight/kubescape-7548-codeql]
+    branches: [preflight/kubescape-7548-windows-baseline]
   workflow_dispatch: {}
 permissions:
   contents: read
@@ -10,18 +10,18 @@ env:
   BASE: 14b9a4a842d613dc58a2731a2f41d1402ba8bf99
   KUBESCAPE_SKIP_UPDATE_CHECK: "true"
 jobs:
-  codeql:
-    name: CodeQL Go analysis
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
+  windows:
+    name: Windows same-runner baseline and candidate
+    runs-on: windows-latest
+    timeout-minutes: 40
     steps:
-      - name: Check out and verify the exact candidate
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ env.CANDIDATE }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Verify source and current base
+      - id: source
+        name: Verify revisions and check out the untouched baseline
         shell: bash
         run: |
           set -euo pipefail
@@ -32,49 +32,31 @@ jobs:
           test "$actual" = "$CANDIDATE"
           test "$parent" = "$BASE"
           test "$upstream" = "$BASE"
-          test "$(git merge-tree --write-tree "$BASE" "$CANDIDATE")" = "$(git rev-parse HEAD^{tree})"
+          git checkout --detach "$BASE"
+          test "$(git rev-parse HEAD)" = "$BASE"
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        id: go
         with:
           go-version-file: go.mod
           cache: false
-      - name: Record runtime
-        run: |
-          go version
-          go env GOOS GOARCH CGO_ENABLED
-      - name: Initialize CodeQL
-        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
-        with:
-          languages: go
-          build-mode: manual
-
-      - name: Build
-        env:
-          CGO_ENABLED: "0"
-        run: go build ./...
-
-      - name: Perform CodeQL analysis
-        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
-        with:
-          category: "/language:go"
-          upload: never
-          output: ${{ runner.temp }}/kubescape-codeql-results
-      - name: Verify and summarize the SARIF results
+      - name: Run the same broad package tests on upstream
         shell: bash
         run: |
           set -euo pipefail
-          sarif="$RUNNER_TEMP/kubescape-codeql-results/go.sarif"
-          test -s "$sarif"
-          changed=$(git diff --name-only "$BASE" "$CANDIDATE" | jq -R . | jq -s .)
-          jq -e --argjson changed "$changed" '
-            if (.runs | length) == 0 then error("No CodeQL analysis runs") else
-              [.runs[].results[]?] as $results |
-              {
-                sarif_version: .version,
-                analysis_runs: (.runs | length),
-                total_results: ($results | length),
-                results_in_changed_files: ([
-                  $results[] |
-                  select(any(.locations[]?.physicalLocation.artifactLocation.uri; IN($changed[])))
-                ] | length)
-              }
-            end' "$sarif"
+          test "$(git rev-parse HEAD)" = "$BASE"
+          go version
+          go test -json -count=1 ./cmd/predict/... ./core/pkg/pss/...
+      - id: candidate
+        name: Check out and verify the unchanged signed candidate
+        if: ${{ !cancelled() && steps.source.outcome == 'success' && steps.go.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git checkout --detach "$CANDIDATE"
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+      - name: Run the same broad package tests on the candidate
+        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
+        run: go test -json -count=1 ./cmd/predict/... ./core/pkg/pss/...
+      - name: Prove the SARIF and Actions regressions independently
+        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
+        run: go test -v -count=1 ./cmd/predict/... ./core/pkg/pss/... -run '^(TestRunPSSOutputColumnUnits|TestWriteSARIF_.*|TestParseLocalWorkloadSources_.*|TestAggregateLocal_CarriesSource)$'
